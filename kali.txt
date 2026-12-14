@@ -1,0 +1,446 @@
+
+# Local Network Discovery & Windows Inventory
+
+**Date:** 02 December 2026  
+**Environment:** Kali Linux on WSL2 / Windows 11  
+**Target Network:** `192.168.100.0/24`  
+**Interface:** eth0
+
+## 1. Project Objective
+
+Discover and inventory approximately 70 Windows PCs on the local network.
+
+Information to collect:
+- IP address
+- MAC address
+- Hostname
+- Manufacturer
+- Operating system
+- Open ports
+- SMB availability
+- Windows domain or workgroup
+
+Only scan networks for which you have authorization.
+
+---
+
+## 2. Install Required Tools
+
+```bash
+sudo apt update
+sudo apt install -y nmap netdiscover arp-scan netexec nbtscan smbclient
+```
+
+### Verify installation
+
+```bash
+nmap --version
+netdiscover -h
+arp-scan --version
+nxc --version
+nbtscan -h
+smbclient --version
+```
+
+### Installed versions
+
+| Tool | Version |
+|---|---|
+| Nmap | 7.99 |
+| Netdiscover | 0.21 |
+| ARP Scan | 1.10.0 |
+| NetExec | 1.5.1 |
+| SMBClient | 4.24.6 |
+| Nbtscan | Installed |
+
+---
+
+## 3. Check Kali Network Configuration
+
+```bash
+ip -br addr
+ip route
+```
+
+### Observed configuration
+
+| Component | Value |
+|---|---|
+| Kali IP | 172.22.175.164 |
+| Interface | eth0 |
+| WSL Gateway | 172.22.160.1 |
+| WSL Subnet | 172.22.160.0/20 |
+| Target LAN | 192.168.100.0/24 |
+
+---
+
+## 4. Check Windows Network Configuration
+
+Run in Windows PowerShell:
+
+```powershell
+ipconfig
+wsl --version
+wsl --list --verbose
+```
+
+### Observed Windows configuration
+
+| Component | Value |
+|---|---|
+| Ethernet IPv4 | 192.168.100.183 |
+| Subnet Mask | 255.255.255.0 |
+| Gateway | 192.168.100.1 |
+| WSL Version | 3.0.5.0 |
+| Kali | WSL2 |
+
+**Important:** Run `wsl` commands in Windows PowerShell, not Kali.
+
+---
+
+## 5. Test Network Connectivity
+
+Run in Kali:
+
+```bash
+ping -c 4 192.168.100.1
+ping -c 4 192.168.100.183
+ip route get 192.168.100.1
+nc -zv 192.168.100.1 445
+```
+
+### Observed results
+
+- Gateway ping: Successful.
+- Windows host ping: Successful.
+- Packet loss: 0%.
+- TCP port 445 on gateway: Connection refused.
+
+Conclusion: Kali WSL2 can reach the physical LAN through NAT.
+
+No WSL networking modification was required for the scans completed so far.
+
+---
+
+## 6. Discover Active Network Devices
+
+### Basic Nmap discovery
+
+```bash
+sudo nmap -sn 192.168.100.0/24
+```
+
+### Save scan results
+
+```bash
+sudo nmap -sn 192.168.100.0/24 -oA network_discovery
+```
+
+### Discovery with ICMP and TCP probes
+
+```bash
+sudo nmap -sn -PE -PS445,3389 192.168.100.0/24 -oA network_discovery
+```
+
+Options:
+- `-sn`: Host discovery only.
+- `-PE`: ICMP echo discovery.
+- `-PS445,3389`: TCP SYN discovery probes.
+- `-oA`: Save results in three formats.
+
+### Observed result
+
+**23 hosts discovered in 24.64 seconds.**
+
+IP addresses:
+
+```text
+192.168.100.1
+192.168.100.3
+192.168.100.11
+192.168.100.47
+192.168.100.48
+192.168.100.85
+192.168.100.87
+192.168.100.99
+192.168.100.114
+192.168.100.121
+192.168.100.141
+192.168.100.144
+192.168.100.147
+192.168.100.154
+192.168.100.157
+192.168.100.178
+192.168.100.183
+192.168.100.193
+192.168.100.209
+192.168.100.221
+192.168.100.225
+192.168.100.230
+192.168.100.247
+```
+
+---
+
+## 7. Discover MAC Addresses and Manufacturers
+
+### Identify interface
+
+```bash
+ip -br addr
+```
+
+### Using ARP Scan
+
+```bash
+sudo arp-scan --interface=eth0 192.168.100.0/24
+```
+
+### Alternative: Netdiscover
+
+```bash
+sudo netdiscover -i eth0 -r 192.168.100.0/24
+```
+
+### Passive discovery
+
+```bash
+sudo netdiscover -i eth0 -p
+```
+
+---
+
+## 8. Discover Windows Computer Names
+
+### NetBIOS scan
+
+```bash
+sudo nbtscan -r 192.168.100.0/24
+```
+
+### Verbose output
+
+```bash
+sudo nbtscan -v 192.168.100.0/24
+```
+
+This can identify:
+- Computer names
+- Workgroups
+- NetBIOS information
+
+---
+
+## 9. Identify Windows Operating Systems
+
+```bash
+sudo nmap -O --osscan-guess -p 135,139,445 192.168.100.0/24
+```
+
+### Common Windows ports
+
+| Port | Service |
+|---|---|
+| 135 | MSRPC |
+| 137 | NetBIOS Name Service |
+| 139 | NetBIOS Session |
+| 445 | SMB |
+| 3389 | Remote Desktop |
+
+OS detection is an estimate and does not guarantee Windows 7 identification.
+
+---
+
+## 10. Scan Windows Services
+
+### Command executed
+
+```bash
+sudo nmap -sV -p 135,139,445,3389 192.168.100.0/24 -oA windows_services
+```
+
+Options:
+- `-sV`: Service version detection.
+- `-p`: Specify ports.
+- `-oA`: Save results.
+
+### Observed results
+
+20 hosts responded.
+
+Two interesting machines:
+
+| IP | 135 | 139 | 445 | 3389 |
+|---|---|---|---|---|
+| 192.168.100.183 | Open | Open | Open | Filtered |
+| 192.168.100.247 | Open | Filtered | Open | Filtered |
+
+### Important observations
+
+- `192.168.100.183` is the Windows host running the scans.
+- `192.168.100.247` is another potential Windows/SMB machine.
+- Both expose RPC and SMB.
+- Other machines may still be Windows PCs even if these ports are closed.
+
+---
+
+## 11. SMB Enumeration with NetExec
+
+### Scan the entire subnet
+
+```bash
+nxc smb 192.168.100.0/24
+```
+
+### Inspect the interesting machine
+
+```bash
+nxc smb 192.168.100.247
+```
+
+Information potentially available:
+- Hostname
+- Windows version
+- Domain/workgroup
+- SMB signing status
+
+Use authenticated enumeration only with authorized credentials.
+
+---
+
+## 12. Scan All Addresses for Windows Ports
+
+This scan checks the selected ports on every IP address, including hosts that do not respond to discovery probes.
+
+```bash
+sudo nmap -n -Pn -p 135,139,445,3389 --open 192.168.100.0/24 -oA windows_candidates_all
+```
+
+Options:
+- `-n`: Disable DNS resolution.
+- `-Pn`: Skip host discovery.
+- `-p`: Specify ports.
+- `--open`: Display open ports only.
+- `-oA`: Save results.
+
+---
+
+## 13. Generated Scan Files
+
+Nmap `-oA` generates three files.
+
+### Discovery
+
+```text
+network_discovery.nmap
+network_discovery.gnmap
+network_discovery.xml
+```
+
+### Windows services
+
+```text
+windows_services.nmap
+windows_services.gnmap
+windows_services.xml
+```
+
+### Additional scan
+
+```text
+windows_candidates_all.nmap
+windows_candidates_all.gnmap
+windows_candidates_all.xml
+```
+
+### List generated files
+
+```bash
+ls -lh network_discovery.* windows_services.*
+```
+
+### Read scan results
+
+```bash
+less network_discovery.nmap
+less windows_services.nmap
+```
+
+---
+
+## 14. Project Progress
+
+| Phase | Status |
+|---|---|
+| Kali / WSL2 setup | Completed |
+| Install required tools | Completed |
+| Windows network verification | Completed |
+| Kali LAN connectivity | Completed |
+| Initial network discovery | Completed |
+| Windows service scanning | Completed |
+| MAC/vendor discovery | Pending |
+| NetBIOS discovery | Pending |
+| NetExec SMB enumeration | Pending |
+| Full selected-port scan | Pending |
+| Identify Windows 7 machines | Pending |
+| Generate final inventory | Pending |
+
+---
+
+## 15. Recommended Next Commands
+
+Execute these commands individually in Kali:
+
+### Step 1: Verify network
+
+```bash
+ip -br addr
+ip route
+```
+
+### Step 2: Discover MAC addresses
+
+```bash
+sudo arp-scan --interface=eth0 192.168.100.0/24
+```
+
+### Step 3: Discover hostnames
+
+```bash
+sudo nbtscan -r 192.168.100.0/24
+```
+
+### Step 4: Enumerate SMB
+
+```bash
+nxc smb 192.168.100.0/24
+```
+
+### Step 5: Investigate candidate
+
+```bash
+nxc smb 192.168.100.247
+```
+
+### Step 6: Scan Windows ports
+
+```bash
+sudo nmap -n -Pn -p 135,139,445,3389 --open 192.168.100.0/24 -oA windows_candidates_all
+```
+
+---
+
+## 16. Important Notes
+
+1. A discovery scan and a service scan may report different host counts because they use different probes.
+2. `Open` means a service is accepting connections.
+3. `Closed` means the host responded but no service is listening on that port.
+4. `Filtered` means filtering prevents Nmap from determining whether the port is open or closed.
+5. Windows 7 identification requires additional OS and SMB evidence.
+6. WSL2 NAT connectivity has already been verified.
+7. Do not change WSL networking without a demonstrated need.
+8. Preserve all XML and Nmap output files for later analysis.
+
+---
+
+**Documentation status:** Initial network discovery completed. Continue adding commands, results, timestamps and technical observations after each scan.
